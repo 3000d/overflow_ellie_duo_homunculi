@@ -5,8 +5,8 @@
 #define NUM_MOTORS 2
 
 struct Keyframe {
-  uint32_t duration_ms;       // time to travel from the previous keyframe to this one
-  long positions[NUM_MOTORS]; // absolute target step position per motor
+  uint32_t duration_ms;        // time to travel from the previous keyframe to this one
+  float positions[NUM_MOTORS]; // absolute target position per motor, in degrees
 };
 
 struct Animation {

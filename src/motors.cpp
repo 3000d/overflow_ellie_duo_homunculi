@@ -14,6 +14,20 @@ AccelStepper steppers[NUM_MOTORS] = {
 const float MAX_POSSIBLE_SPEED = 1840.0f; // steps/sec ceiling, tune to your hardware
 const float ACCELERATION = 1840.0f;       // steps/sec^2, kept high so speed (not ramp) sets the timing
 
+// Each motor's keyframe positions are in its own physical unit (degrees for
+// a rotary axis, cm for a linear one); this is how many steps make up one
+// unit, per motor. M3 (cm, linear) isn't wired yet -- when it is, extend
+// this array to 3 entries with its real steps/cm figure.
+const float STEPS_PER_UNIT[NUM_MOTORS] = {
+    92.027f, // M1, degrees
+    92.027f, // M2, degrees
+    // TODO: 3rd entry for M3, steps/cm (linear) -- placeholder until measured
+};
+
+long toSteps(uint8_t motor, float value) {
+  return lround(value * STEPS_PER_UNIT[motor]);
+}
+
 void setupMotors() {
   for (uint8_t i = 0; i < NUM_MOTORS; i++) {
     pinMode(ENABLE_PINS[i], OUTPUT);
@@ -28,16 +42,17 @@ void setupMotors() {
 
 void playKeyframe(const Keyframe &kf) {
   for (uint8_t i = 0; i < NUM_MOTORS; i++) {
-    long distance = kf.positions[i] - steppers[i].currentPosition();
+    long targetSteps = toSteps(i, kf.positions[i]);
+    long distance = targetSteps - steppers[i].currentPosition();
     if (kf.duration_ms == 0 || distance == 0) {
-      steppers[i].setCurrentPosition(kf.positions[i]);
+      steppers[i].setCurrentPosition(targetSteps);
       continue;
     }
     float speed = fabs((float)distance) / (kf.duration_ms / 1000.0f);
     if (speed > MAX_POSSIBLE_SPEED) speed = MAX_POSSIBLE_SPEED;
     steppers[i].setMaxSpeed(speed);
     steppers[i].setAcceleration(ACCELERATION);
-    steppers[i].moveTo(kf.positions[i]);
+    steppers[i].moveTo(targetSteps);
   }
 
   bool moving = true;

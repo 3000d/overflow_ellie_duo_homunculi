@@ -69,7 +69,13 @@ def generate(animations):
         kf_var = "KF_%s" % name
         source.append("static const Keyframe %s[] = {" % kf_var)
         for kf in keyframes:
-            positions = ", ".join(str(int(p)) for p in kf["positions"])
+            def fmt_float(p):
+                s = "%g" % float(p)
+                if "." not in s and "e" not in s and "E" not in s:
+                    s += ".0"
+                return s + "f"
+
+            positions = ", ".join(fmt_float(p) for p in kf["positions"])
             source.append("  { %d, { %s } }," % (int(kf["duration_ms"]), positions))
         source.append("};")
         source.append("")
