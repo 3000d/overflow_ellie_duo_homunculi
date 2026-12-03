@@ -16,6 +16,15 @@ void resetMotors();
 // Converts a position in motor `motor`'s own unit (degrees, cm, ...) to steps.
 long toSteps(uint8_t motor, float value);
 
-// Drives all motors toward kf.positions at a speed chosen so they all arrive
-// together after kf.duration_ms, then blocks until every motor gets there.
-void playKeyframe(const Keyframe &kf);
+// Converts a step count back to motor `motor`'s own unit. Inverse of toSteps.
+float toUnits(uint8_t motor, long steps);
+
+// Non-blocking: computes per-motor speed so all motors arrive at kf.positions
+// together after kf.duration_ms, and issues moveTo(). Call stepMotors() every
+// loop() afterwards to actually drive the move. Returns true if any motor
+// needs to move (false if every motor is already at its target).
+bool startMove(const Keyframe &kf);
+
+// Ticks every motor one step closer to its target. Call every loop().
+// Returns true if any motor is still moving.
+bool stepMotors();

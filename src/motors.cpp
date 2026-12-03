@@ -28,6 +28,10 @@ long toSteps(uint8_t motor, float value) {
   return lround(value * STEPS_PER_UNIT[motor]);
 }
 
+float toUnits(uint8_t motor, long steps) {
+  return (float)steps / STEPS_PER_UNIT[motor];
+}
+
 void setupMotors() {
   for (uint8_t i = 0; i < NUM_MOTORS; i++) {
     pinMode(ENABLE_PINS[i], OUTPUT);
@@ -53,7 +57,8 @@ void resetMotors() {
   }
 }
 
-void playKeyframe(const Keyframe &kf) {
+bool startMove(const Keyframe &kf) {
+  bool anyMoving = false;
   for (uint8_t i = 0; i < NUM_MOTORS; i++) {
     long targetSteps = toSteps(i, kf.positions[i]);
     long distance = targetSteps - steppers[i].currentPosition();
@@ -66,16 +71,18 @@ void playKeyframe(const Keyframe &kf) {
     steppers[i].setMaxSpeed(speed);
     steppers[i].setAcceleration(ACCELERATION);
     steppers[i].moveTo(targetSteps);
+    anyMoving = true;
   }
+  return anyMoving;
+}
 
-  bool moving = true;
-  while (moving) {
-    moving = false;
-    for (uint8_t i = 0; i < NUM_MOTORS; i++) {
-      if (steppers[i].distanceToGo() != 0) {
-        steppers[i].run();
-        moving = true;
-      }
+bool stepMotors() {
+  bool moving = false;
+  for (uint8_t i = 0; i < NUM_MOTORS; i++) {
+    if (steppers[i].distanceToGo() != 0) {
+      steppers[i].run();
+      moving = true;
     }
   }
+  return moving;
 }

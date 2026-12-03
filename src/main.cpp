@@ -3,33 +3,158 @@
 #include "animations.h"
 #include "switch.h"
 
-void playAnimation(const Animation &anim, bool &playPressed) {
-  for (uint8_t i = 0; i < anim.count && playPressed; i++) {
-    playKeyframe(anim.keyframes[i]);
+enum Mode { HOMING, STOPPED, PLAYING, INTERACTIVE };
+
+Mode mode = STOPPED;
+bool haveActiveMove = false;
+Keyframe activeTarget = {0, {0.0f, 0.0f}};
+
+uint8_t animIndex = 0;
+uint8_t kfIndex = 0;
+
+bool interactivePendingAck = false;
+
+unsigned long lastStatusMs = 0;
+
+const char *modeName(Mode m) {
+  switch (m) {
+    case HOMING: return "HOMING";
+    case STOPPED: return "STOPPED";
+    case PLAYING: return "PLAYING";
+    case INTERACTIVE: return "INTERACTIVE";
   }
+  return "?";
+}
+
+// Parses a frame out of either:
+//   "1000,55,103"                  (CSV: duration_ms,pos0,pos1)
+//   "{1000, {-67.26,83.75}},"      (pasted straight from animations_library.cpp)
+// by pulling out numeric tokens in order and ignoring everything else
+// (braces, commas, spaces) -- both formats are just 3 numbers in sequence.
+bool parseFrame(const String &line, Keyframe &kf) {
+  float values[3];
+  uint8_t count = 0;
+  int i = 0;
+  int n = line.length();
+  while (i < n && count < 3) {
+    char c = line[i];
+    bool signStart = (c == '-' && i + 1 < n && isDigit(line[i + 1]));
+    if (isDigit(c) || signStart) {
+      int start = i;
+      if (c == '-') i++;
+      while (i < n && (isDigit(line[i]) || line[i] == '.')) i++;
+      values[count++] = line.substring(start, i).toFloat();
+    } else {
+      i++;
+    }
+  }
+  if (count != 3) return false;
+
+  kf.duration_ms = (uint32_t)values[0];
+  kf.positions[0] = values[1];
+  kf.positions[1] = values[2];
+  return true;
+}
+
+void startKeyframeAt(uint8_t anim, uint8_t kf) {
+  animIndex = anim;
+  kfIndex = kf;
+  activeTarget = ANIMATIONS[animIndex].keyframes[kfIndex];
+  haveActiveMove = startMove(activeTarget);
+}
+
+void printStatus() {
+  Serial.print(modeName(mode));
+  if (mode == PLAYING) {
+    Serial.print(" anim=");
+    Serial.print(ANIMATIONS[animIndex].name);
+    Serial.print(" kf=");
+    Serial.print(kfIndex);
+  }
+  Serial.print(" target=");
+  Serial.print(activeTarget.positions[0], 2);
+  Serial.print(",");
+  Serial.print(activeTarget.positions[1], 2);
+  Serial.print(" current=");
+  Serial.print(toUnits(0, steppers[0].currentPosition()), 2);
+  Serial.print(",");
+  Serial.println(toUnits(1, steppers[1].currentPosition()), 2);
 }
 
 void setup() {
   setupMotors();
   setupSwitch();
+  Serial.begin(115200);
+  Serial.println("READY");
 }
 
 void loop() {
   bool resetPressed, playPressed;
   readSwitch(resetPressed, playPressed);
-  if (playPressed) {
+
+  if (resetPressed) {
+    if (mode != HOMING) {
+      releaseMotors();
+      haveActiveMove = false;
+      mode = HOMING;
+    }
+  } else if (!playPressed) {
+    mode = STOPPED;
+  } else if (mode == HOMING || mode == STOPPED) {
+    // fresh transition into play: reset state and start the first animation
     resetMotors();
-    for (uint8_t a = 0; a < ANIMATION_COUNT; a++) {
-      playAnimation(ANIMATIONS[a], playPressed);
-      delay(300);
-      if (!playPressed) {
-        break;
+    if (ANIMATION_COUNT > 0) {
+      mode = PLAYING;
+      startKeyframeAt(0, 0);
+    }
+  }
+
+  // serial commands / frames, only while the play switch is engaged and
+  // we're not mid-way through acking a previous interactive frame
+  if ((mode == PLAYING || mode == INTERACTIVE) && !interactivePendingAck && Serial.available()) {
+    String line = Serial.readStringUntil('\n');
+    line.trim();
+    if (line == "DEV" && mode == PLAYING) {
+      mode = INTERACTIVE;
+      Serial.println("INTERACTIVE");
+    } else if (line == "RUN" && mode == INTERACTIVE) {
+      mode = PLAYING;
+      Serial.println("PLAYING");
+      startKeyframeAt(animIndex, kfIndex); // re-issue the move we paused on, to resume ticking
+    } else if (mode == INTERACTIVE && line.length() > 0) {
+      Keyframe kf;
+      if (parseFrame(line, kf)) {
+        activeTarget = kf;
+        haveActiveMove = startMove(kf);
+        interactivePendingAck = true;
+      } else {
+        Serial.println("ERR:format, expected duration_ms,pos0,pos1");
       }
     }
   }
-  // manual homing process
-  if(resetPressed) {
-    releaseMotors();
-    delay(1000);
+
+  bool moving = stepMotors();
+
+  if (haveActiveMove && !moving) {
+    haveActiveMove = false;
+    if (mode == INTERACTIVE) {
+      if (interactivePendingAck) {
+        Serial.println("OK");
+        interactivePendingAck = false;
+      }
+    } else if (mode == PLAYING) {
+      uint8_t nextKf = kfIndex + 1;
+      uint8_t nextAnim = animIndex;
+      if (nextKf >= ANIMATIONS[animIndex].count) {
+        nextKf = 0;
+        nextAnim = (animIndex + 1) % ANIMATION_COUNT;
+      }
+      startKeyframeAt(nextAnim, nextKf);
+    }
+  }
+
+  if (millis() - lastStatusMs >= 1000) {
+    lastStatusMs = millis();
+    printStatus();
   }
 }

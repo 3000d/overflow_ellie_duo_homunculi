@@ -5,9 +5,8 @@ AccelStepper animation engine for an Arduino Mega, driving 2 motors (M1/M2, degr
 ## Build / upload
 
 ```
-pio run -t upload                        # normal mode: loops animations in animations_library.cpp
-pio run -e megaatmega2560_dev -t upload   # dev mode: play keyframes from serial
-pio device monitor                        # 115200 baud
+pio run -t upload   # loops animations in animations_library.cpp
+pio device monitor  # 115200 baud
 ```
 
 ## Animations
@@ -26,12 +25,24 @@ const Animation ANIMATIONS[] = {
 
 `positions` are in each motor's own unit (degrees for M1/M2). `duration_ms` is how long it takes to get there from the previous keyframe; motors move in sync, arriving together. `ANIMATION_COUNT` is computed from the size of `ANIMATIONS[]`, so it never needs updating by hand.
 
-## Dev mode
+## Switch
 
-After flashing `megaatmega2560_dev`, send one keyframe per line over serial:
+- **Reset position**: releases the motors (driver disabled) for manual homing.
+- **Play position**: re-enables the motors, zeroes their position, and (re)starts the animation loop from the beginning.
+
+## Serial
+
+With the play switch engaged, the board prints a status line once a second:
 
 ```
-duration_ms,pos0,pos1
+PLAYING anim=wave kf=2 target=45.00,30.00 current=12.30,8.00
 ```
 
-Board replies `OK` or `ERR:...` after each one.
+Send `DEV` to take over into interactive mode, pausing the animation loop. While interactive, send one keyframe per line in either format:
+
+```
+1000,55,103
+{1000, {-67.26,83.75}},
+```
+
+(duration_ms, pos0, pos1 -- the second format is just pasted straight out of `animations_library.cpp`). The board replies `OK` or `ERR:...` after each one. Send `RUN` to hand control back to the animation loop, resuming from where it left off.
