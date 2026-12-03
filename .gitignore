@@ -1,0 +1,3 @@
+.pio
+include/animations.h
+src/animations_generated.cpp

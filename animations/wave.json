@@ -1,0 +1,6 @@
+[
+  { "duration_ms": 1000, "positions": [0, 0] },
+  { "duration_ms": 1200, "positions": [800, 400] },
+  { "duration_ms": 1200, "positions": [-800, -400] },
+  { "duration_ms": 1000, "positions": [0, 0] }
+]
