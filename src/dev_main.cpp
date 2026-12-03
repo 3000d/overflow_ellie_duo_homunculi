@@ -1,5 +1,10 @@
 #include <Arduino.h>
 #include "motors.h"
+#include "switch.h"
+
+// true once we've reset+re-enabled motors for the current play session, so
+// we don't re-zero currentPosition() on every loop() while already playing.
+bool devPlaying = false;
 
 // Dev mode: receive one keyframe per line over serial as CSV
 //   duration_ms,pos0,pos1
@@ -22,11 +27,37 @@ bool parseLine(const String &line, Keyframe &kf) {
 
 void setup() {
   setupMotors();
+  setupSwitch();
   Serial.begin(115200);
   Serial.println("READY");
 }
 
 void loop() {
+  bool resetPressed, playPressed;
+  readSwitch(resetPressed, playPressed);
+
+  // manual homing: release motors so they can be moved by hand, ignore serial
+  if (resetPressed) {
+    releaseMotors();
+    devPlaying = false;
+    delay(1000);
+    Serial.println("RESET");
+    return;
+  }
+
+  if (!playPressed) {
+    devPlaying = false;
+    Serial.println("STOPPED");
+    return;
+  }
+
+  // just switched into play: re-enable motors and start counting from 0
+  if (!devPlaying && playPressed) {
+    resetMotors();
+    devPlaying = true;
+    Serial.println("PLAYING");
+  }
+
   if (!Serial.available()) return;
 
   String line = Serial.readStringUntil('\n');
@@ -38,6 +69,11 @@ void loop() {
     Serial.println("ERR:format, expected duration_ms,pos0,pos1");
     return;
   }
+
+  Serial.print("targetSteps: m0=");
+  Serial.print(toSteps(0, kf.positions[0]));
+  Serial.print(" m1=");
+  Serial.println(toSteps(1, kf.positions[1]));
 
   playKeyframe(kf);
   Serial.println("OK");

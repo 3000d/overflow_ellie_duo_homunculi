@@ -40,6 +40,19 @@ void setupMotors() {
   }
 }
 
+void releaseMotors() {
+  for (uint8_t i = 0; i < NUM_MOTORS; i++) {
+    digitalWrite(ENABLE_PINS[i], HIGH); // active LOW: disables the driver
+  }
+}
+
+void resetMotors() {
+  for (uint8_t i = 0; i < NUM_MOTORS; i++) {
+    digitalWrite(ENABLE_PINS[i], LOW); // re-enable in case releaseMotors() disabled it
+    steppers[i].setCurrentPosition(0);
+  }
+}
+
 void playKeyframe(const Keyframe &kf) {
   for (uint8_t i = 0; i < NUM_MOTORS; i++) {
     long targetSteps = toSteps(i, kf.positions[i]);
