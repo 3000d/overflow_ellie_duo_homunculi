@@ -1,20 +1,58 @@
 import bpy
 import math
+import re
+import subprocess
+import sys
+import time
 from mathutils import Vector
+
+
+def ensure_pyserial():
+    try:
+        import serial
+        if getattr(serial, "__version__", None):
+            return
+    except ImportError:
+        pass
+    # Blender's own install dir is often not user-writable (needs admin on
+    # Windows); install into Blender's per-user scripts/modules folder instead.
+    # --ignore-installed skips pip's scan of other site-packages dirs on
+    # sys.path, which errors out if a previous broken/admin-owned install is
+    # sitting (unreadable) in Blender's own install dir.
+    target = bpy.utils.user_resource('SCRIPTS', path="modules", create=True)
+    if target not in sys.path:
+        sys.path.insert(0, target)
+    subprocess.check_call([
+        sys.executable, "-m", "pip", "install",
+        "--ignore-installed", "--target", target, "pyserial",
+    ])
+    for name in list(sys.modules):
+        if name == "serial" or name.startswith("serial."):
+            del sys.modules[name]  # drop any broken import cached above
+    import serial  # noqa: F401
+
+
+ensure_pyserial()
 
 arm = bpy.context.object
 scene = bpy.context.scene
 
 OS = ["ABrasD", "AAvantBrasD"]
 
-
 AXE = Vector((0, -1, 0))
 X_WORLD = Vector((1, 0, 0))
+
+# Leave as None to auto-detect the board's port; set a string (e.g. "COM3" or
+# "/dev/tty.usbserial-XXXX") to override, e.g. if more than one board is plugged in.
+SERIAL_PORT = None
+BAUD = 115200
+
 
 def angle_world(pb):
     mw = arm.matrix_world
     v = ((mw @ pb.tail) - (mw @ pb.head)).normalized()
     return math.degrees(math.atan2(AXE.dot(X_WORLD.cross(v)), X_WORLD.dot(v)))
+
 
 def get_fcurves(obj):
     ad = obj.animation_data
@@ -32,6 +70,7 @@ def get_fcurves(obj):
                     fcs.extend(cb.fcurves)
     return fcs
 
+
 def get_keyframes(obj):
     frames = set()
     for fc in get_fcurves(obj):
@@ -40,14 +79,385 @@ def get_keyframes(obj):
                 frames.add(kp.co.x)
     return sorted(frames)
 
+
 bones = [arm.pose.bones.get(n) for n in OS]
-if None in bones:
-    print("NO BONES:", [n for n, b in zip(OS, bones) if b is None])
-else:
+
+
+def current_positions():
+    return tuple(angle_world(pb) for pb in bones)
+
+
+# ---- serial helpers (requires pyserial installed into Blender's python) ----
+
+def find_arduino_port():
+    from serial.tools import list_ports
+    ports = list(list_ports.comports())
+    for p in ports:
+        text = f"{p.description} {p.manufacturer or ''}".lower()
+        if "arduino" in text:
+            return p.device
+    if len(ports) == 1:
+        return ports[0].device
+    raise RuntimeError(
+        "Could not auto-detect the Arduino. Available ports: "
+        + ", ".join(f"{p.device} ({p.description})" for p in ports)
+        + ". Set SERIAL_PORT manually at the top of the script."
+    )
+
+
+# The board prints a status line once a second regardless of mode, e.g.:
+#   PLAYING anim=wave kf=2 target=45.00,30.00 current=12.30,8.00
+# This can arrive interleaved with the OK/ERR acks we're waiting for after an
+# interactive move, so every blocking read goes through read_ack(), which
+# siphons status lines into _status instead of mistaking them for an ack.
+STATUS_RE = re.compile(
+    r"^(?P<mode>\w+)(?P<needs_homing>\s+\(needs homing\))?"
+    r"(?:\s+anim=(?P<anim>\S+)\s+kf=(?P<kf>\d+))?"
+    r"\s+target=(?P<target>[-\d.]+,[-\d.]+)\s+current=(?P<current>[-\d.]+,[-\d.]+)$"
+)
+
+_status = {"mode": None, "current": None, "target": None, "needs_homing": False}
+
+# the one serial connection kept open for live status monitoring; other
+# actions reuse it when present instead of opening a competing connection to
+# the same (usually exclusive) port
+_monitor = {"ser": None}
+
+
+def _handle_line(line):
+    m = STATUS_RE.match(line)
+    if not m:
+        return False
+    _status["mode"] = m.group("mode")
+    _status["target"] = m.group("target")
+    _status["current"] = m.group("current")
+    _status["needs_homing"] = m.group("needs_homing") is not None
+    return True
+
+
+def read_ack(ser, timeout=2.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        line = ser.readline().decode(errors="replace").strip()
+        if not line or _handle_line(line):
+            continue
+        return line
+    return ""
+
+
+def open_serial():
+    if _monitor["ser"]:
+        return _monitor["ser"]
+    import serial
+    port = SERIAL_PORT or find_arduino_port()
+    ser = serial.Serial(port, BAUD, timeout=2)
+    # Opening the port toggles DTR, which resets most Arduino boards -- wait
+    # for it to actually finish rebooting and announce itself, rather than
+    # guessing a fixed delay.
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        line = ser.readline().decode(errors="replace").strip()
+        if line == "READY":
+            break
+    else:
+        ser.close()
+        raise RuntimeError("Board didn't print READY after reconnecting -- check the port/power.")
+    return ser
+
+
+def enter_interactive(ser):
+    ser.write(b"DEV\n")
+    print("<-", read_ack(ser))
+
+
+def exit_interactive(ser):
+    ser.write(b"RUN\n")
+    print("<-", read_ack(ser))
+
+
+def send_frame(ser, duration_ms, a, b, wait_ok=True):
+    ser.write(f"{duration_ms},{a:.2f},{b:.2f}\n".encode())
+    if wait_ok:
+        print("<-", read_ack(ser))
+
+
+def _tag_redraw():
+    for window in bpy.context.window_manager.windows:
+        for area in window.screen.areas:
+            if area.type == 'VIEW_3D':
+                area.tag_redraw()
+
+
+def _poll_monitor():
+    ser = _monitor["ser"]
+    if not ser:
+        return None  # stop the timer
+    try:
+        changed = False
+        while ser.in_waiting:
+            line = ser.readline().decode(errors="replace").strip()
+            if line:
+                changed = _handle_line(line) or changed
+    except Exception:
+        return None  # port went away (unplugged, closed elsewhere, ...)
+    if changed:
+        _tag_redraw()
+    return 0.2
+
+
+def connect():
+    if not _monitor["ser"]:
+        _monitor["ser"] = open_serial()
+        bpy.app.timers.register(_poll_monitor)
+
+
+def disconnect():
+    ser = _monitor["ser"]
+    if ser:
+        ser.close()
+    _monitor["ser"] = None
+    _interactive["active"] = False
+    _status.update(mode=None, current=None, target=None, needs_homing=False)
+
+
+# ---- DEV/RUN: an explicit toggle for the board's interactive mode ----
+
+_interactive = {"active": False}
+
+
+def enter_dev():
+    connect()
+    enter_interactive(_monitor["ser"])
+    _interactive["active"] = True
+
+
+def exit_dev():
+    if _monitor["ser"]:
+        exit_interactive(_monitor["ser"])
+    _interactive["active"] = False
+
+
+# ---- 1. send the current viewport pose, 1000ms target ----
+
+def send_current_position():
+    send_frame(_monitor["ser"], 1000, *current_positions())
+
+
+# ---- 2. stream the timeline to the robot as playback crosses keyframes ----
+
+_stream = {"frames": None, "last_sent": None}
+
+
+def _on_frame_change(scene_, _depsgraph=None):
+    f = scene_.frame_current
+    frames = _stream["frames"]
+    if f not in frames or f == _stream["last_sent"]:
+        return
+    idx = frames.index(f)
+    next_f = frames[idx + 1] if idx + 1 < len(frames) else f
+    duration_ms = int((next_f - f) / scene_.render.fps * 1000) or 1000
+    a, b = current_positions()
+    send_frame(_monitor["ser"], duration_ms, a, b, wait_ok=False)
+    _stream["last_sent"] = f
+
+
+def run_full_animation():
+    frames = [int(f) for f in get_keyframes(arm)]
+    _stream.update(frames=frames, last_sent=None)
+    bpy.app.handlers.frame_change_post.append(_on_frame_change)
+    scene.frame_set(frames[0])
+    bpy.ops.screen.animation_play()
+
+
+def stop_streaming():
+    if _on_frame_change in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.remove(_on_frame_change)
+    bpy.ops.screen.animation_cancel(restore_frame=False)
+    _stream.update(frames=None, last_sent=None)
+
+
+# ---- 3. export the full timeline for animations_library.cpp ----
+
+def export_full_timeline():
     frame_depart = scene.frame_current
     for f in get_keyframes(arm):
         scene.frame_set(int(f), subframe=f - int(f))
-        a, b = (angle_world(pb) for pb in bones)
+        a, b = current_positions()
         print(f"{{1000, {{{a:.2f},{b:.2f}}}}},")
     scene.frame_set(frame_depart)
     print(".........................")
+
+
+# ---- GUI: a small panel in the 3D viewport sidebar (N panel > Robot) ----
+
+class ROBOT_OT_connect(bpy.types.Operator):
+    bl_idname = "robot.connect"
+    bl_label = "Connect"
+
+    def execute(self, context):
+        try:
+            connect()
+        except Exception as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class ROBOT_OT_disconnect(bpy.types.Operator):
+    bl_idname = "robot.disconnect"
+    bl_label = "Disconnect"
+
+    def execute(self, context):
+        disconnect()
+        return {'FINISHED'}
+
+
+class ROBOT_OT_enter_dev(bpy.types.Operator):
+    bl_idname = "robot.enter_dev"
+    bl_label = "DEV (enter interactive)"
+
+    @classmethod
+    def poll(cls, context):
+        return not _interactive["active"]
+
+    def execute(self, context):
+        try:
+            enter_dev()
+        except Exception as e:
+            self.report({'ERROR'}, str(e))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class ROBOT_OT_exit_dev(bpy.types.Operator):
+    bl_idname = "robot.exit_dev"
+    bl_label = "RUN (exit interactive)"
+
+    @classmethod
+    def poll(cls, context):
+        return _interactive["active"]
+
+    def execute(self, context):
+        exit_dev()
+        return {'FINISHED'}
+
+
+class ROBOT_OT_send_current(bpy.types.Operator):
+    bl_idname = "robot.send_current"
+    bl_label = "Send Current Position"
+
+    @classmethod
+    def poll(cls, context):
+        return _interactive["active"]
+
+    def execute(self, context):
+        send_current_position()
+        return {'FINISHED'}
+
+
+class ROBOT_OT_run_stream(bpy.types.Operator):
+    bl_idname = "robot.run_stream"
+    bl_label = "Run Full Animation"
+
+    @classmethod
+    def poll(cls, context):
+        return _interactive["active"] and _stream["frames"] is None
+
+    def execute(self, context):
+        run_full_animation()
+        return {'FINISHED'}
+
+
+class ROBOT_OT_stop_stream(bpy.types.Operator):
+    bl_idname = "robot.stop_stream"
+    bl_label = "Stop Streaming"
+
+    @classmethod
+    def poll(cls, context):
+        return _stream["frames"] is not None
+
+    def execute(self, context):
+        stop_streaming()
+        return {'FINISHED'}
+
+
+class ROBOT_OT_export(bpy.types.Operator):
+    bl_idname = "robot.export_timeline"
+    bl_label = "Export Timeline (console)"
+
+    def execute(self, context):
+        export_full_timeline()
+        return {'FINISHED'}
+
+
+class ROBOT_PT_panel(bpy.types.Panel):
+    bl_label = "Robot"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Robot"
+
+    def draw(self, context):
+        layout = self.layout
+
+        box = layout.box()
+        if _monitor["ser"]:
+            box.label(text=f"Mode: {_status['mode'] or '?'}")
+            box.label(text=f"Current: {_status['current'] or '?'}")
+            box.label(text=f"Target: {_status['target'] or '?'}")
+            if _status["needs_homing"]:
+                box.label(text="Needs homing!", icon='ERROR')
+            box.operator("robot.disconnect")
+        else:
+            box.label(text="Not connected")
+            box.operator("robot.connect")
+        layout.separator()
+
+        if _interactive["active"]:
+            layout.operator("robot.exit_dev")
+        else:
+            layout.operator("robot.enter_dev")
+        layout.separator()
+
+        layout.operator("robot.send_current")
+        layout.separator()
+        if _stream["frames"] is not None:
+            layout.operator("robot.stop_stream")
+        else:
+            layout.operator("robot.run_stream")
+        layout.separator()
+        layout.operator("robot.export_timeline")
+
+
+classes = (
+    ROBOT_OT_connect,
+    ROBOT_OT_disconnect,
+    ROBOT_OT_enter_dev,
+    ROBOT_OT_exit_dev,
+    ROBOT_OT_send_current,
+    ROBOT_OT_run_stream,
+    ROBOT_OT_stop_stream,
+    ROBOT_OT_export,
+    ROBOT_PT_panel,
+)
+
+
+def register():
+    for cls in classes:
+        bpy.utils.register_class(cls)
+
+
+def unregister():
+    for cls in classes:
+        bpy.utils.unregister_class(cls)
+
+
+# guard so re-running the script (Run Script) doesn't error on re-registration
+for cls in classes:
+    if hasattr(bpy.types, cls.__name__):
+        bpy.utils.unregister_class(getattr(bpy.types, cls.__name__))
+
+if None in bones:
+    print("NO BONES:", [n for n, b in zip(OS, bones) if b is None])
+else:
+    register()
+    print("Robot panel ready: 3D viewport > N-panel > Robot tab")

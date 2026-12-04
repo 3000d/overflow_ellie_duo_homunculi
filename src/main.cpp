@@ -6,6 +6,7 @@
 enum Mode { HOMING, STOPPED, PLAYING, INTERACTIVE };
 
 Mode mode = STOPPED;
+bool hasHomed = false; // true once the reset switch has been engaged at least once since boot
 bool haveActiveMove = false;
 Keyframe activeTarget = {0, {0.0f, 0.0f}};
 
@@ -65,6 +66,9 @@ void startKeyframeAt(uint8_t anim, uint8_t kf) {
 
 void printStatus() {
   Serial.print(modeName(mode));
+  if (!hasHomed) {
+    Serial.print(" (needs homing)");
+  }
   if (mode == PLAYING) {
     Serial.print(" anim=");
     Serial.print(ANIMATIONS[animIndex].name);
@@ -98,9 +102,10 @@ void loop() {
       haveActiveMove = false;
       mode = HOMING;
     }
+    hasHomed = true;
   } else if (!playPressed) {
     mode = STOPPED;
-  } else if (mode == HOMING || mode == STOPPED) {
+  } else if (hasHomed && (mode == HOMING || mode == STOPPED)) {
     // fresh transition into play: reset state and start the first animation
     resetMotors();
     if (ANIMATION_COUNT > 0) {
@@ -108,6 +113,8 @@ void loop() {
       startKeyframeAt(0, 0);
     }
   }
+  // else: play engaged but never homed since boot -- stay put, ignore it,
+  // so the arm never lurches from an unknown boot position toward a keyframe
 
   // serial commands / frames, only while the play switch is engaged and
   // we're not mid-way through acking a previous interactive frame

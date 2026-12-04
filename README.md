@@ -46,3 +46,30 @@ Send `DEV` to take over into interactive mode, pausing the animation loop. While
 ```
 
 (duration_ms, pos0, pos1 -- the second format is just pasted straight out of `animations_library.cpp`). The board replies `OK` or `ERR:...` after each one. Send `RUN` to hand control back to the animation loop, resuming from where it left off.
+
+## Blender tool
+
+[tools/blender_script.py](tools/blender_script.py) reads bone rotations from a Blender armature and talks to the board over serial: send the current viewport pose, stream a full animation live as it plays in Blender, or export a timeline's keyframes to paste into `animations_library.cpp`. Run it via Blender's Text Editor ("Run Script"), which adds a **Robot** tab to the 3D viewport sidebar (N-panel).
+
+It needs `pyserial`, which must be installed where Blender's own bundled Python can find it, not your system Python. The script tries to do this for you on first run (`ensure_pyserial()`): if `import serial` fails or looks broken, it installs the package into Blender's per-user scripts/modules folder (via `bpy.utils.user_resource`), which doesn't need admin rights and is picked up automatically.
+
+If that fails, install it manually instead -- **never install as Administrator**, and never into Blender's own `Program Files` install dir: that folder isn't user-writable, and admin-owned files there end up unreadable by Blender's normal (non-elevated) process, which looks like a successful install that still fails to import. Target one of Blender's own per-user folders instead, e.g.:
+
+```
+# macOS / Linux
+<Blender install dir>/<version>/python/bin/python3.* -m pip install pyserial
+
+# Windows
+"C:\Program Files\Blender Foundation\Blender <version>\<version>\python\bin\python.exe" -m pip install --target "%APPDATA%\Blender Foundation\Blender\<version>\extensions\.local\lib\python3.*\site-packages" pyserial
+```
+
+Get the exact path to use, for your Blender build, from Blender's own Python console:
+```python
+import sys
+print(sys.executable)   # confirms which python.exe is actually running
+print(sys.path)         # any per-user folder already listed here works as --target
+```
+
+Gotcha: `%APPDATA%` already expands to `...\AppData\Roaming`, so don't write `%APPDATA%\Roaming\...` -- that silently installs into a nonexistent doubled-up path that pip reports success on, but that Blender never looks at.
+
+The board's serial port is auto-detected; set `SERIAL_PORT` at the top of the script only if auto-detection picks the wrong device (e.g. more than one board plugged in).
