@@ -37,10 +37,9 @@ ensure_pyserial()
 arm = bpy.context.object
 scene = bpy.context.scene
 
-# TODO: 3rd/4th bone names are placeholders until those axes are rigged --
-# see the 4-motor plan. Order must match the firmware's motor order (M1..M4),
-# and the list length must match the firmware's NUM_MOTORS exactly.
-OS = ["ABrasD", "AAvantBrasD", "TODO_bone_M3", "TODO_bone_M4"]
+# Order must match the firmware's motor order (M1..M4), and the list length
+# must match the firmware's NUM_MOTORS exactly.
+OS = ["ABrasD", "AAvantBrasD", "ABrasG", "AAvantBrasG"]
 NUM_MOTORS = len(OS)
 
 AXE = Vector((0, -1, 0))
