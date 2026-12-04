@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-#define NUM_MOTORS 2
+#define NUM_MOTORS 4
 
 struct Keyframe {
   uint32_t duration_ms;        // time to travel from the previous keyframe to this one

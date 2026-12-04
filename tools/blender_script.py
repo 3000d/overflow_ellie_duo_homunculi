@@ -37,7 +37,11 @@ ensure_pyserial()
 arm = bpy.context.object
 scene = bpy.context.scene
 
-OS = ["ABrasD", "AAvantBrasD"]
+# TODO: 3rd/4th bone names are placeholders until those axes are rigged --
+# see the 4-motor plan. Order must match the firmware's motor order (M1..M4),
+# and the list length must match the firmware's NUM_MOTORS exactly.
+OS = ["ABrasD", "AAvantBrasD", "TODO_bone_M3", "TODO_bone_M4"]
+NUM_MOTORS = len(OS)
 
 AXE = Vector((0, -1, 0))
 X_WORLD = Vector((1, 0, 0))
@@ -84,7 +88,9 @@ bones = [arm.pose.bones.get(n) for n in OS]
 
 
 def current_positions():
-    return tuple(angle_world(pb) for pb in bones)
+    # missing bones (e.g. TODO placeholders for not-yet-rigged axes) send 0.0
+    # rather than blocking the whole panel from registering
+    return tuple(0.0 if pb is None else angle_world(pb) for pb in bones)
 
 
 # ---- serial helpers (requires pyserial installed into Blender's python) ----
@@ -105,17 +111,19 @@ def find_arduino_port():
     )
 
 
-# The board prints a status line on every state change and new frame, e.g.:
-#   PLAYING anim=wave kf=2 duration_ms=1000 prev_actual_ms=987 target=45.00,30.00 current=12.30,8.00
+# The board prints a status line on every state change and new frame, e.g.
+# (one comma-separated value per motor in target=/current=):
+#   PLAYING anim=wave kf=2 duration_ms=1000 prev_actual_ms=987 target=45.00,30.00,0.00,0.00 current=12.30,8.00,0.00,0.00
 # This can arrive interleaved with the OK/ERR acks we're waiting for after an
 # interactive move, so every blocking read goes through read_ack(), which
 # siphons status lines into _status instead of mistaking them for an ack.
+_POSITIONS_RE = r"[-\d.]+(?:,[-\d.]+){%d}" % (NUM_MOTORS - 1)
 STATUS_RE = re.compile(
     r"^(?P<mode>\w+)(?P<needs_homing>\s+\(needs homing\))?"
     r"(?:\s+anim=(?P<anim>\S+)\s+kf=(?P<kf>\d+))?"
     r"\s+duration_ms=(?P<duration_ms>\d+)"
     r"\s+prev_actual_ms=(?P<prev_actual_ms>\d+)"
-    r"\s+target=(?P<target>[-\d.]+,[-\d.]+)\s+current=(?P<current>[-\d.]+,[-\d.]+)$"
+    rf"\s+target=(?P<target>{_POSITIONS_RE})\s+current=(?P<current>{_POSITIONS_RE})$"
 )
 
 _status = {
@@ -186,8 +194,9 @@ def exit_interactive(ser):
     print("<-", read_ack(ser))
 
 
-def send_frame(ser, duration_ms, a, b, wait_ok=True):
-    ser.write(f"{duration_ms},{a:.2f},{b:.2f}\n".encode())
+def send_frame(ser, duration_ms, *positions, wait_ok=True):
+    parts = ",".join(f"{p:.2f}" for p in positions)
+    ser.write(f"{duration_ms},{parts}\n".encode())
     if wait_ok:
         print("<-", read_ack(ser))
 
@@ -270,8 +279,7 @@ def _on_frame_change(scene_, _depsgraph=None):
     idx = frames.index(f)
     next_f = frames[idx + 1] if idx + 1 < len(frames) else f
     duration_ms = int((next_f - f) / scene_.render.fps * 1000) or 1000
-    a, b = current_positions()
-    send_frame(_monitor["ser"], duration_ms, a, b, wait_ok=False)
+    send_frame(_monitor["ser"], duration_ms, *current_positions(), wait_ok=False)
     _stream["last_sent"] = f
 
 
@@ -299,10 +307,10 @@ def export_full_timeline():
     prev_f = None
     for f in frames:
         scene.frame_set(int(f), subframe=f - int(f))
-        a, b = current_positions()
+        positions = ",".join(f"{p:.2f}" for p in current_positions())
         duration_ms = int((f - prev_f) / fps * 1000) if prev_f is not None else 1000
         prev_f = f
-        print(f"{{{duration_ms}, {{{a:.2f},{b:.2f}}}}},")
+        print(f"{{{duration_ms}, {{{positions}}}}},")
     scene.frame_set(frame_depart)
     print(".........................")
 
@@ -478,7 +486,8 @@ for cls in classes:
         bpy.utils.unregister_class(getattr(bpy.types, cls.__name__))
 
 if None in bones:
-    print("NO BONES:", [n for n, b in zip(OS, bones) if b is None])
-else:
-    register()
-    print("Robot panel ready: 3D viewport > N-panel > Robot tab")
+    # missing bones send 0.0 (see current_positions()) rather than blocking
+    # registration -- expected while M3/M4 are still TODO placeholders
+    print("WARNING, missing bones (will send 0.0 for these axes):", [n for n, b in zip(OS, bones) if b is None])
+register()
+print("Robot panel ready: 3D viewport > N-panel > Robot tab")

@@ -34,16 +34,18 @@ const char *modeName(Mode m) {
 }
 
 // Parses a frame out of either:
-//   "1000,55,103"                  (CSV: duration_ms,pos0,pos1)
-//   "{1000, {-67.26,83.75}},"      (pasted straight from animations_library.cpp)
+//   "1000,55,103,12,-4"            (CSV: duration_ms,pos0,pos1,...)
+//   "{1000, {-67.26,83.75,12.0,-4.0}},"  (pasted straight from animations_library.cpp)
 // by pulling out numeric tokens in order and ignoring everything else
-// (braces, commas, spaces) -- both formats are just 3 numbers in sequence.
+// (braces, commas, spaces) -- both formats are just (1 + NUM_MOTORS) numbers
+// in sequence.
 bool parseFrame(const String &line, Keyframe &kf) {
-  float values[3];
+  const uint8_t expected = 1 + NUM_MOTORS;
+  float values[expected];
   uint8_t count = 0;
   int i = 0;
   int n = line.length();
-  while (i < n && count < 3) {
+  while (i < n && count < expected) {
     char c = line[i];
     bool signStart = (c == '-' && i + 1 < n && isDigit(line[i + 1]));
     if (isDigit(c) || signStart) {
@@ -55,11 +57,12 @@ bool parseFrame(const String &line, Keyframe &kf) {
       i++;
     }
   }
-  if (count != 3) return false;
+  if (count != expected) return false;
 
   kf.duration_ms = (uint32_t)values[0];
-  kf.positions[0] = values[1];
-  kf.positions[1] = values[2];
+  for (uint8_t m = 0; m < NUM_MOTORS; m++) {
+    kf.positions[m] = values[1 + m];
+  }
   return true;
 }
 
@@ -92,13 +95,16 @@ void printStatus() {
   Serial.print(" prev_actual_ms=");
   Serial.print(lastActualDurationMs);
   Serial.print(" target=");
-  Serial.print(activeTarget.positions[0], 2);
-  Serial.print(",");
-  Serial.print(activeTarget.positions[1], 2);
+  for (uint8_t m = 0; m < NUM_MOTORS; m++) {
+    if (m > 0) Serial.print(",");
+    Serial.print(activeTarget.positions[m], 2);
+  }
   Serial.print(" current=");
-  Serial.print(toUnits(0, steppers[0].currentPosition()), 2);
-  Serial.print(",");
-  Serial.println(toUnits(1, steppers[1].currentPosition()), 2);
+  for (uint8_t m = 0; m < NUM_MOTORS; m++) {
+    if (m > 0) Serial.print(",");
+    Serial.print(toUnits(m, steppers[m].currentPosition()), 2);
+  }
+  Serial.println();
   lastPrintedMode = mode;
 }
 

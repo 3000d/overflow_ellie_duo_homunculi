@@ -1,6 +1,6 @@
 # Duo Humonculi
 
-AccelStepper animation engine for an Arduino Mega, driving 2 motors (M1/M2, degrees; M3 planned, cm).
+AccelStepper animation engine for an Arduino Mega, driving `NUM_MOTORS` motors (`include/animation_types.h`) -- currently 4 (M1-M4, degrees), though only M1/M2 are wired/calibrated so far; M3/M4 are placeholders (see `TODO`s in `src/motors.cpp`, `src/animations_library.cpp`, `tools/blender_script.py`).
 
 ## Build / upload
 
@@ -23,7 +23,7 @@ const Animation ANIMATIONS[] = {
 };
 ```
 
-`positions` are in each motor's own unit (degrees for M1/M2). `duration_ms` is how long it takes to get there from the previous keyframe; motors move in sync, arriving together. `ANIMATION_COUNT` is computed from the size of `ANIMATIONS[]`, so it never needs updating by hand.
+`positions` has one entry per motor (`NUM_MOTORS`, in `include/animation_types.h`), in each motor's own unit (degrees for M1-M4). `duration_ms` is how long it takes to get there from the previous keyframe; motors move in sync, arriving together. `ANIMATION_COUNT` is computed from the size of `ANIMATIONS[]`, so it never needs updating by hand.
 
 ## Switch
 
@@ -35,19 +35,21 @@ const Animation ANIMATIONS[] = {
 The board prints a status line on every state change and every new frame/keyframe (not at a fixed interval):
 
 ```
-PLAYING anim=wave kf=2 duration_ms=1000 prev_actual_ms=987 target=45.00,30.00 current=12.30,8.00
+PLAYING anim=wave kf=2 duration_ms=1000 prev_actual_ms=987 target=45.00,30.00,0.00,0.00 current=12.30,8.00,0.00,0.00
 ```
+
+(`target=`/`current=` always list `NUM_MOTORS` comma-separated values.)
 
 `prev_actual_ms` is how long the *previous* frame actually took to finish (vs. its own `duration_ms` target) -- compare the two to see if the motors are keeping up with the requested timing.
 
 Send `DEV` to take over into interactive mode, pausing the animation loop. While interactive, send one keyframe per line in either format:
 
 ```
-1000,55,103
-{1000, {-67.26,83.75}},
+1000,55,103,0,0
+{1000, {-67.26,83.75,0.0,0.0}},
 ```
 
-(duration_ms, pos0, pos1 -- the second format is just pasted straight out of `animations_library.cpp`). The board replies `OK` or `ERR:...` after each one. Send `RUN` to hand control back to the animation loop, resuming from where it left off.
+(duration_ms, then one position per motor -- the second format is just pasted straight out of `animations_library.cpp`). The board replies `OK` or `ERR:...` after each one. Send `RUN` to hand control back to the animation loop, resuming from where it left off.
 
 ## Blender tool
 

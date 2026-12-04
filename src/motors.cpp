@@ -2,13 +2,17 @@
 #include <math.h>
 
 // step, direction, enable pin per motor
-const uint8_t STEP_PINS[NUM_MOTORS] = {14, 17};
-const uint8_t DIR_PINS[NUM_MOTORS] = {15, 18};
-const uint8_t ENABLE_PINS[NUM_MOTORS] = {16, 19};
+// TODO: M3/M4 pins are placeholders (free on the Mega, clear of the switch on
+// 4/5 and M1/M2 on 14-19) -- confirm against actual wiring before using them.
+const uint8_t STEP_PINS[NUM_MOTORS] = {14, 17, 20, 23};
+const uint8_t DIR_PINS[NUM_MOTORS] = {15, 18, 21, 24};
+const uint8_t ENABLE_PINS[NUM_MOTORS] = {16, 19, 22, 25};
 
 AccelStepper steppers[NUM_MOTORS] = {
     AccelStepper(AccelStepper::DRIVER, STEP_PINS[0], DIR_PINS[0]),
     AccelStepper(AccelStepper::DRIVER, STEP_PINS[1], DIR_PINS[1]),
+    AccelStepper(AccelStepper::DRIVER, STEP_PINS[2], DIR_PINS[2]),
+    AccelStepper(AccelStepper::DRIVER, STEP_PINS[3], DIR_PINS[3]),
 };
 
 // AccelStepper's run() recomputes speed (via a sqrt) on every single step, which
@@ -32,7 +36,8 @@ const float MAX_POSSIBLE_SPEED = 6000.0f; // steps/sec ceiling per motor, tune t
 const float STEPS_PER_UNIT[NUM_MOTORS] = {
     92.027f, // M1, degrees
     92.027f, // M2, degrees
-    // TODO: 3rd entry for M3, steps/cm (linear) -- placeholder until measured
+    92.027f, // M3, degrees -- TODO: placeholder, re-measure for the real motor/gearing
+    92.027f, // M4, degrees -- TODO: placeholder, re-measure for the real motor/gearing
 };
 
 long toSteps(uint8_t motor, float value) {
