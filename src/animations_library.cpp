@@ -21,7 +21,7 @@
 //   { 1000, { -3.6660212209606575f, -153.11133975617867f } },
 // };
 
-static const Keyframe KF_bastien2[] = {
+static const Keyframe KF_bastienSlow[] = {
   {1000, {-66.54,84.31}},
   {1000, {-58.66,44.90}},
   {1000, {3.55,3.79}},
@@ -31,10 +31,21 @@ static const Keyframe KF_bastien2[] = {
   {1000, {-80.90,72.15}},
 };
 
+static const Keyframe KF_bastienFast[] = {
+  {1000, {-64.93,85.54}},
+  {500, {-58.81,44.77}},
+  {500, {3.56,3.80}},
+  {500, {32.13,32.36}},
+  {500, {-8.52,84.33}},
+  {500, {-23.74,98.17}},
+  {500, {-80.90,72.15}},
+};
+
 const Animation ANIMATIONS[] = {  // { "home", KF_home, 1 },}},
   // { "wave", KF_wave, 4 },
   // { "bastien", KF_bastien, 6 },
-  { "bastien2", KF_bastien2, 7 },
+  // { "bastienSlow", KF_bastienSlow, 7 },
+  { "bastienFast", KF_bastienFast, 7 },
 };
 
 const uint8_t ANIMATION_COUNT = sizeof(ANIMATIONS) / sizeof(ANIMATIONS[0]);
