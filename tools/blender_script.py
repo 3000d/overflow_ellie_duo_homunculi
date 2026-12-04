@@ -105,18 +105,27 @@ def find_arduino_port():
     )
 
 
-# The board prints a status line once a second regardless of mode, e.g.:
-#   PLAYING anim=wave kf=2 target=45.00,30.00 current=12.30,8.00
+# The board prints a status line on every state change and new frame, e.g.:
+#   PLAYING anim=wave kf=2 duration_ms=1000 prev_actual_ms=987 target=45.00,30.00 current=12.30,8.00
 # This can arrive interleaved with the OK/ERR acks we're waiting for after an
 # interactive move, so every blocking read goes through read_ack(), which
 # siphons status lines into _status instead of mistaking them for an ack.
 STATUS_RE = re.compile(
     r"^(?P<mode>\w+)(?P<needs_homing>\s+\(needs homing\))?"
     r"(?:\s+anim=(?P<anim>\S+)\s+kf=(?P<kf>\d+))?"
+    r"\s+duration_ms=(?P<duration_ms>\d+)"
+    r"\s+prev_actual_ms=(?P<prev_actual_ms>\d+)"
     r"\s+target=(?P<target>[-\d.]+,[-\d.]+)\s+current=(?P<current>[-\d.]+,[-\d.]+)$"
 )
 
-_status = {"mode": None, "current": None, "target": None, "needs_homing": False}
+_status = {
+    "mode": None,
+    "current": None,
+    "target": None,
+    "duration_ms": None,
+    "prev_actual_ms": None,
+    "needs_homing": False,
+}
 
 # the one serial connection kept open for live status monitoring; other
 # actions reuse it when present instead of opening a competing connection to
@@ -131,6 +140,8 @@ def _handle_line(line):
     _status["mode"] = m.group("mode")
     _status["target"] = m.group("target")
     _status["current"] = m.group("current")
+    _status["duration_ms"] = m.group("duration_ms")
+    _status["prev_actual_ms"] = m.group("prev_actual_ms")
     _status["needs_homing"] = m.group("needs_homing") is not None
     return True
 
@@ -217,7 +228,10 @@ def disconnect():
         ser.close()
     _monitor["ser"] = None
     _interactive["active"] = False
-    _status.update(mode=None, current=None, target=None, needs_homing=False)
+    _status.update(
+        mode=None, current=None, target=None,
+        duration_ms=None, prev_actual_ms=None, needs_homing=False,
+    )
 
 
 # ---- DEV/RUN: an explicit toggle for the board's interactive mode ----
@@ -280,10 +294,15 @@ def stop_streaming():
 
 def export_full_timeline():
     frame_depart = scene.frame_current
-    for f in get_keyframes(arm):
+    frames = get_keyframes(arm)
+    fps = scene.render.fps
+    prev_f = None
+    for f in frames:
         scene.frame_set(int(f), subframe=f - int(f))
         a, b = current_positions()
-        print(f"{{1000, {{{a:.2f},{b:.2f}}}}},")
+        duration_ms = int((f - prev_f) / fps * 1000) if prev_f is not None else 1000
+        prev_f = f
+        print(f"{{{duration_ms}, {{{a:.2f},{b:.2f}}}}},")
     scene.frame_set(frame_depart)
     print(".........................")
 
@@ -404,6 +423,8 @@ class ROBOT_PT_panel(bpy.types.Panel):
             box.label(text=f"Mode: {_status['mode'] or '?'}")
             box.label(text=f"Current: {_status['current'] or '?'}")
             box.label(text=f"Target: {_status['target'] or '?'}")
+            box.label(text=f"Duration: {_status['duration_ms'] or '?'} ms")
+            box.label(text=f"Prev actual: {_status['prev_actual_ms'] or '?'} ms")
             if _status["needs_homing"]:
                 box.label(text="Needs homing!", icon='ERROR')
             box.operator("robot.disconnect")

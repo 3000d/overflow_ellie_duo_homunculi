@@ -15,7 +15,13 @@ uint8_t kfIndex = 0;
 
 bool interactivePendingAck = false;
 
-unsigned long lastStatusMs = 0;
+Mode lastPrintedMode = STOPPED;
+
+unsigned long moveStartMs = 0;
+unsigned long lastActualDurationMs = 0;
+bool haveMoveStart = false; // false until the first move has actually started
+
+void printStatus();
 
 const char *modeName(Mode m) {
   switch (m) {
@@ -58,10 +64,16 @@ bool parseFrame(const String &line, Keyframe &kf) {
 }
 
 void startKeyframeAt(uint8_t anim, uint8_t kf) {
+  if (haveMoveStart) {
+    lastActualDurationMs = millis() - moveStartMs; // actual time the previous frame took
+  }
   animIndex = anim;
   kfIndex = kf;
   activeTarget = ANIMATIONS[animIndex].keyframes[kfIndex];
   haveActiveMove = startMove(activeTarget);
+  moveStartMs = millis();
+  haveMoveStart = true;
+  printStatus();
 }
 
 void printStatus() {
@@ -75,6 +87,10 @@ void printStatus() {
     Serial.print(" kf=");
     Serial.print(kfIndex);
   }
+  Serial.print(" duration_ms=");
+  Serial.print(activeTarget.duration_ms);
+  Serial.print(" prev_actual_ms=");
+  Serial.print(lastActualDurationMs);
   Serial.print(" target=");
   Serial.print(activeTarget.positions[0], 2);
   Serial.print(",");
@@ -83,6 +99,7 @@ void printStatus() {
   Serial.print(toUnits(0, steppers[0].currentPosition()), 2);
   Serial.print(",");
   Serial.println(toUnits(1, steppers[1].currentPosition()), 2);
+  lastPrintedMode = mode;
 }
 
 void setup() {
@@ -110,11 +127,16 @@ void loop() {
     resetMotors();
     if (ANIMATION_COUNT > 0) {
       mode = PLAYING;
-      startKeyframeAt(0, 0);
+      startKeyframeAt(0, 0); // also prints status for the new frame
     }
   }
   // else: play engaged but never homed since boot -- stay put, ignore it,
   // so the arm never lurches from an unknown boot position toward a keyframe
+
+  // report every state change or new frame, instead of polling at a fixed interval
+  if (mode != lastPrintedMode) {
+    printStatus();
+  }
 
   // serial commands / frames, only while the play switch is engaged and
   // we're not mid-way through acking a previous interactive frame
@@ -124,6 +146,7 @@ void loop() {
     if (line == "DEV" && mode == PLAYING) {
       mode = INTERACTIVE;
       Serial.println("INTERACTIVE");
+      printStatus();
     } else if (line == "RUN" && mode == INTERACTIVE) {
       mode = PLAYING;
       Serial.println("PLAYING");
@@ -131,9 +154,15 @@ void loop() {
     } else if (mode == INTERACTIVE && line.length() > 0) {
       Keyframe kf;
       if (parseFrame(line, kf)) {
+        if (haveMoveStart) {
+          lastActualDurationMs = millis() - moveStartMs; // actual time the previous frame took
+        }
         activeTarget = kf;
         haveActiveMove = startMove(kf);
+        moveStartMs = millis();
+        haveMoveStart = true;
         interactivePendingAck = true;
+        printStatus(); // new frame
       } else {
         Serial.println("ERR:format, expected duration_ms,pos0,pos1");
       }
@@ -156,12 +185,7 @@ void loop() {
         nextKf = 0;
         nextAnim = (animIndex + 1) % ANIMATION_COUNT;
       }
-      startKeyframeAt(nextAnim, nextKf);
+      startKeyframeAt(nextAnim, nextKf); // also prints status for the new frame
     }
-  }
-
-  if (millis() - lastStatusMs >= 1000) {
-    lastStatusMs = millis();
-    printStatus();
   }
 }

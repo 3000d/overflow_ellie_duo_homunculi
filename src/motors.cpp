@@ -11,8 +11,19 @@ AccelStepper steppers[NUM_MOTORS] = {
     AccelStepper(AccelStepper::DRIVER, STEP_PINS[1], DIR_PINS[1]),
 };
 
-const float MAX_POSSIBLE_SPEED = 1840.0f; // steps/sec ceiling, tune to your hardware
-const float ACCELERATION = 1840.0f;       // steps/sec^2, kept high so speed (not ramp) sets the timing
+// AccelStepper's run() recomputes speed (via a sqrt) on every single step, which
+// on a 16MHz AVR reliably tops out around ~4000 steps/sec combined across both
+// motors -- regardless of maxSpeed/acceleration -- per its own header ("The
+// fastest motor speed that can be reliably supported is about 4000 steps per
+// second at a clock frequency of 16 MHz"). That's the actual ceiling we were
+// hitting, not these constants. So moves now run at constant speed via
+// runSpeedToPosition() (no per-step sqrt, no ramp) instead of run(); this
+// ceiling is now a real per-motor speed cap, no longer a before-ramp-kicks-in one.
+// Caution: with no ramp, a move now jumps straight to this speed instead of
+// accelerating into it -- too high and the motor can stall/skip on the first
+// step rather than mid-move. Starting conservative; raise it only after
+// confirming moves still track prev_actual_ms closely at the current value.
+const float MAX_POSSIBLE_SPEED = 6000.0f; // steps/sec ceiling per motor, tune to your hardware
 
 // Each motor's keyframe positions are in its own physical unit (degrees for
 // a rotary axis, cm for a linear one); this is how many steps make up one
@@ -38,7 +49,6 @@ void setupMotors() {
     digitalWrite(ENABLE_PINS[i], LOW); // active LOW: enables the driver
 
     steppers[i].setMaxSpeed(MAX_POSSIBLE_SPEED);
-    steppers[i].setAcceleration(ACCELERATION);
     // No endstops yet: assume motors start at position 0.
     steppers[i].setCurrentPosition(0);
   }
@@ -68,9 +78,8 @@ bool startMove(const Keyframe &kf) {
     }
     float speed = fabs((float)distance) / (kf.duration_ms / 1000.0f);
     if (speed > MAX_POSSIBLE_SPEED) speed = MAX_POSSIBLE_SPEED;
-    steppers[i].setMaxSpeed(speed);
-    steppers[i].setAcceleration(ACCELERATION);
-    steppers[i].moveTo(targetSteps);
+    steppers[i].moveTo(targetSteps); // sets the target runSpeedToPosition() steps towards
+    steppers[i].setSpeed(speed);     // constant speed, no accel ramp -- see MAX_POSSIBLE_SPEED note
     anyMoving = true;
   }
   return anyMoving;
@@ -80,7 +89,7 @@ bool stepMotors() {
   bool moving = false;
   for (uint8_t i = 0; i < NUM_MOTORS; i++) {
     if (steppers[i].distanceToGo() != 0) {
-      steppers[i].run();
+      steppers[i].runSpeedToPosition();
       moving = true;
     }
   }

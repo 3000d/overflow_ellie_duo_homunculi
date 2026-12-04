@@ -32,11 +32,13 @@ const Animation ANIMATIONS[] = {
 
 ## Serial
 
-With the play switch engaged, the board prints a status line once a second:
+The board prints a status line on every state change and every new frame/keyframe (not at a fixed interval):
 
 ```
-PLAYING anim=wave kf=2 target=45.00,30.00 current=12.30,8.00
+PLAYING anim=wave kf=2 duration_ms=1000 prev_actual_ms=987 target=45.00,30.00 current=12.30,8.00
 ```
+
+`prev_actual_ms` is how long the *previous* frame actually took to finish (vs. its own `duration_ms` target) -- compare the two to see if the motors are keeping up with the requested timing.
 
 Send `DEV` to take over into interactive mode, pausing the animation loop. While interactive, send one keyframe per line in either format:
 
