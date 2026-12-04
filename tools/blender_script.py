@@ -106,8 +106,32 @@ def find_arduino_port():
     raise RuntimeError(
         "Could not auto-detect the Arduino. Available ports: "
         + ", ".join(f"{p.device} ({p.description})" for p in ports)
-        + ". Set SERIAL_PORT manually at the top of the script."
+        + ". Pick one from the Port dropdown in the panel instead."
     )
+
+
+# Backs the Port dropdown in the panel -- auto-detection alone isn't reliable
+# (wrong board picked when several serial devices are plugged in, or no
+# recognizable "arduino" string in some drivers' descriptions).
+# Blender requires the returned (identifier, name, description) tuples to
+# stay alive as long as the dropdown might reference them, so we keep them in
+# a module-level list rather than a fresh one per call.
+_port_items_cache = [("", "(auto-detect)", "Use SERIAL_PORT override or auto-detection")]
+
+
+def _port_items(self, context):
+    from serial.tools import list_ports
+    global _port_items_cache
+    items = [("", "(auto-detect)", "Use SERIAL_PORT override or auto-detection")]
+    for p in list_ports.comports():
+        items.append((p.device, f"{p.device} ({p.description})", p.device))
+    _port_items_cache = items
+    return _port_items_cache
+
+
+def selected_port():
+    wm = bpy.context.window_manager
+    return getattr(wm, "robot_port", "") or None
 
 
 # The board prints a status line on every state change and new frame, e.g.
@@ -167,7 +191,7 @@ def open_serial():
     if _monitor["ser"]:
         return _monitor["ser"]
     import serial
-    port = SERIAL_PORT or find_arduino_port()
+    port = SERIAL_PORT or selected_port() or find_arduino_port()
     ser = serial.Serial(port, BAUD, timeout=2)
     # Opening the port toggles DTR, which resets most Arduino boards -- wait
     # for it to actually finish rebooting and announce itself, rather than
@@ -426,6 +450,7 @@ class ROBOT_PT_panel(bpy.types.Panel):
         layout = self.layout
 
         box = layout.box()
+        box.prop(context.window_manager, "robot_port", text="Port")
         if _monitor["ser"]:
             box.label(text=f"Mode: {_status['mode'] or '?'}")
             box.label(text=f"Current: {_status['current'] or '?'}")
@@ -472,9 +497,14 @@ classes = (
 def register():
     for cls in classes:
         bpy.utils.register_class(cls)
+    bpy.types.WindowManager.robot_port = bpy.props.EnumProperty(
+        items=_port_items, name="Serial Port",
+        description="Pick the board's port explicitly -- auto-detect isn't always reliable",
+    )
 
 
 def unregister():
+    del bpy.types.WindowManager.robot_port
     for cls in classes:
         bpy.utils.unregister_class(cls)
 
@@ -483,6 +513,8 @@ def unregister():
 for cls in classes:
     if hasattr(bpy.types, cls.__name__):
         bpy.utils.unregister_class(getattr(bpy.types, cls.__name__))
+if hasattr(bpy.types.WindowManager, "robot_port"):
+    del bpy.types.WindowManager.robot_port
 
 if None in bones:
     # missing bones send 0.0 (see current_positions()) rather than blocking
