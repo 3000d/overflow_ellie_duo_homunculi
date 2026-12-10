@@ -27,7 +27,7 @@ AccelStepper steppers[NUM_MOTORS] = {
 // accelerating into it -- too high and the motor can stall/skip on the first
 // step rather than mid-move. Starting conservative; raise it only after
 // confirming moves still track prev_actual_ms closely at the current value.
-const float MAX_POSSIBLE_SPEED = 6000.0f; // steps/sec ceiling per motor, tune to your hardware
+const float MAX_POSSIBLE_SPEED = 3000.0f; // steps/sec ceiling per motor, tune to your hardware
 
 // Each motor's keyframe positions are in its own physical unit (degrees for
 // a rotary axis, cm for a linear one); this is how many steps make up one
@@ -65,9 +65,15 @@ void releaseMotors() {
   }
 }
 
-void resetMotors() {
+void enableMotors() {
   for (uint8_t i = 0; i < NUM_MOTORS; i++) {
-    digitalWrite(ENABLE_PINS[i], LOW); // re-enable in case releaseMotors() disabled it
+    digitalWrite(ENABLE_PINS[i], LOW); // active LOW: re-enables the driver
+  }
+}
+
+void resetMotors() {
+  enableMotors(); // re-enable in case releaseMotors() disabled it
+  for (uint8_t i = 0; i < NUM_MOTORS; i++) {
     steppers[i].setCurrentPosition(0);
   }
 }

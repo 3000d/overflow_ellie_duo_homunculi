@@ -3,7 +3,7 @@
 #include "animations.h"
 #include "switch.h"
 
-enum Mode { HOMING, STOPPED, PLAYING, INTERACTIVE };
+enum Mode { HOMING, STOPPED, STANDBY, PLAYING, INTERACTIVE };
 
 Mode mode = STOPPED;
 bool hasHomed = false; // true once the reset switch has been engaged at least once since boot
@@ -27,6 +27,7 @@ const char *modeName(Mode m) {
   switch (m) {
     case HOMING: return "HOMING";
     case STOPPED: return "STOPPED";
+    case STANDBY: return "STANDBY";
     case PLAYING: return "PLAYING";
     case INTERACTIVE: return "INTERACTIVE";
   }
@@ -127,8 +128,27 @@ void loop() {
     }
     hasHomed = true;
   } else if (!playPressed) {
-    mode = STOPPED;
-  } else if (hasHomed && (mode == HOMING || mode == STOPPED)) {
+    // third switch position (neither pin pressed): same guard as play, but
+    // just holds the current position instead of starting an animation.
+    // Don't stomp on INTERACTIVE -- DEV mode can be entered from STANDBY and
+    // should stick around until a RUN command takes it back out.
+    if (mode != INTERACTIVE) {
+      if (hasHomed) {
+        if (mode != STANDBY) {
+          if (mode == HOMING) {
+            // leaving the homing reference point: snap tracked position to
+            // 0 to match it, and re-enable the drivers released on entry
+            resetMotors();
+          } else {
+            enableMotors(); // in case drivers were ever left disabled
+          }
+        }
+        mode = STANDBY;
+      } else {
+        mode = STOPPED;
+      }
+    }
+  } else if (hasHomed && (mode == HOMING || mode == STOPPED || mode == STANDBY)) {
     // fresh transition into play: reset state and start the first animation
     resetMotors();
     if (ANIMATION_COUNT > 0) {
@@ -146,10 +166,10 @@ void loop() {
 
   // serial commands / frames, only while the play switch is engaged and
   // we're not mid-way through acking a previous interactive frame
-  if ((mode == PLAYING || mode == INTERACTIVE) && !interactivePendingAck && Serial.available()) {
+  if ((mode == PLAYING || mode == STANDBY || mode == INTERACTIVE) && !interactivePendingAck && Serial.available()) {
     String line = Serial.readStringUntil('\n');
     line.trim();
-    if (line == "DEV" && mode == PLAYING) {
+    if (line == "DEV" && (mode == PLAYING || mode == STANDBY)) {
       mode = INTERACTIVE;
       Serial.println("INTERACTIVE");
       printStatus();
@@ -167,7 +187,14 @@ void loop() {
         haveActiveMove = startMove(kf);
         moveStartMs = millis();
         haveMoveStart = true;
-        interactivePendingAck = true;
+        if (haveActiveMove) {
+          interactivePendingAck = true;
+        } else {
+          // already at the target -- nothing will ever set !moving to clear
+          // the ack below, so ack right away instead of wedging the serial
+          // gate shut forever
+          Serial.println("OK");
+        }
         printStatus(); // new frame
       } else {
         Serial.println("ERR:format, expected duration_ms,pos0,pos1");

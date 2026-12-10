@@ -10,6 +10,9 @@ void setupMotors();
 // Disables the drivers (active LOW enable) so motors can be moved by hand.
 void releaseMotors();
 
+// Re-enables the drivers, without touching tracked position (unlike resetMotors()).
+void enableMotors();
+
 // Zeroes each motor's tracked position, without moving it.
 void resetMotors();
 
