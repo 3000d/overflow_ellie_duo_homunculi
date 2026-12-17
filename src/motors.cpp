@@ -34,10 +34,10 @@ const float MAX_POSSIBLE_SPEED = 3000.0f; // steps/sec ceiling per motor, tune t
 // unit, per motor. M3 (cm, linear) isn't wired yet -- when it is, extend
 // this array to 3 entries with its real steps/cm figure.
 const float STEPS_PER_UNIT[NUM_MOTORS] = {
-    92.027f, // M1, degrees
-    92.027f, // M2, degrees
-    92.027f, // M3, degrees -- TODO: placeholder, re-measure for the real motor/gearing
-    92.027f, // M4, degrees -- TODO: placeholder, re-measure for the real motor/gearing
+    95.000f, // M1, degrees
+    95.000f, // M2, degrees
+    95.000f, // M3, degrees
+    95.000f, // M4, degrees
 };
 
 long toSteps(uint8_t motor, float value) {

@@ -344,18 +344,25 @@ def run_full_animation():
     scene = bpy.context.scene
     saved_range = (scene.frame_start, scene.frame_end)
     # only the active part of the timeline (the scene's current frame
-    # range), not every keyframe in the whole action
-    frames = [
-        int(f) for f in get_keyframes(get_arm())
-        if saved_range[0] <= f <= saved_range[1]
-    ]
+    # range), not every keyframe in the whole action. round() rather than
+    # int() and dedupe via the set -- two bones keyed a fraction of a frame
+    # apart (e.g. 24.0 and 24.6) would otherwise truncate to the same int
+    # frame, making the gap between them 0 and tripping the "or 1000"
+    # fallback below into sending a wildly wrong 1000ms instead of the real
+    # ~40ms gap.
+    frames = sorted({round(f) for f in get_keyframes(get_arm())})
+    frames = [f for f in frames if saved_range[0] <= f <= saved_range[1]]
     _stream.update(frames=frames, last_sent=None, saved_range=saved_range)
     # match the playback range to the animation so Blender's own end-of-range
     # loop wraps exactly at the last keyframe, instead of looping early/late
     # (or not visibly looping at all) relative to a mismatched scene range
     scene.frame_start = frames[0]
     scene.frame_end = frames[-1]
-    bpy.app.handlers.frame_change_post.append(_on_frame_change)
+    # guard against a stale handler from a run whose teardown didn't fire
+    # (an exception, or the port dropping) -- a duplicate would read the
+    # frames list this run just installed, firing twice per frame
+    if _on_frame_change not in bpy.app.handlers.frame_change_post:
+        bpy.app.handlers.frame_change_post.append(_on_frame_change)
     scene.frame_set(frames[0])
     bpy.ops.screen.animation_play()
 
@@ -375,7 +382,12 @@ def stop_streaming():
 def export_full_timeline():
     scene = bpy.context.scene
     frame_depart = scene.frame_current
-    frames = get_keyframes(get_arm())
+    # only the active part of the timeline (the scene's current frame
+    # range), not every keyframe in the whole action
+    frames = [
+        f for f in get_keyframes(get_arm())
+        if scene.frame_start <= f <= scene.frame_end
+    ]
     fps = scene.render.fps
     prev_f = None
     for f in frames:
